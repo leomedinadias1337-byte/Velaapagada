@@ -1,5 +1,10 @@
 name: compilar
-on: [push, workflow_dispatch]
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: write
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -10,3 +15,10 @@ jobs:
         with:
           name: VelaApagada
           path: xenon.elf
+      - name: Guardar xenon.elf no ramo binario
+        run: |
+          mkdir /tmp/bin && cp xenon.elf /tmp/bin/ && cd /tmp/bin
+          git init -q -b binario
+          git add xenon.elf
+          git -c user.name=github-actions -c user.email=github-actions@users.noreply.github.com commit -qm "xenon.elf de $GITHUB_SHA"
+          git push -f "https://x-access-token:${{ github.token }}@github.com/$GITHUB_REPOSITORY" binario
