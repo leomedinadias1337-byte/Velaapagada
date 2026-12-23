@@ -6,4 +6,8 @@ void platform_poll(Platform *p, InputState *in);
 void platform_present(Platform *p, const uint32_t *pixels, int width, int height);
 double platform_time(void);
 void platform_shutdown(Platform *p);
+#ifdef SETE_XENON
+void platform_reboot(void);
+void platform_power_off(void);
+#endif
 #endif

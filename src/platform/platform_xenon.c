@@ -14,6 +14,7 @@
 #include <string.h>
 #include <ppc/timebase.h>
 #include <xenon_soc/xenon_power.h>
+#include <xenon_smc/xenon_smc.h>
 #include <stdio.h>
 
 struct xenon_display_info {
@@ -92,6 +93,7 @@ void platform_poll(Platform *p,InputState *in) {
         in->pad_x=c.x && (!s->have_previous || !old.x);
         in->pad_y=c.y && (!s->have_previous || !old.y);
         in->pad_start=c.start && (!s->have_previous || !old.start);
+        in->pad_guide=c.logo && (!s->have_previous || !old.logo);
         in->pad_back=c.back && (!s->have_previous || !old.back);
         in->pad_lb=c.lb;in->pad_rb=c.rb;
         in->pad_lt=c.lt>48;in->pad_rt=c.rt>48;
@@ -135,3 +137,6 @@ void platform_shutdown(Platform *p) {
     free(p->opaque);
     memset(p,0,sizeof(*p));
 }
+
+void platform_reboot(void) { xenon_smc_power_reboot(); for(;;){} }
+void platform_power_off(void) { xenon_smc_power_shutdown(); for(;;){} }

@@ -68,19 +68,38 @@ int main(int argc,char **argv) {
     Game game;game_init(&game);
     double previous=platform_time();
     bool running=true;
+#ifdef SETE_XENON
+    bool guide_menu=false;
+#endif
     while(running) {
         InputState input;platform_poll(&platform,&input);
         if(input.quit)running=false;
         double now=platform_time();
         float dt=(float)(now-previous);previous=now;
         if(dt>0.08f)dt=0.08f;
+#ifdef SETE_XENON
+        if(guide_menu) {
+            if(input.pad_a||input.pad_b||input.pad_guide)guide_menu=false;
+            else if(input.pad_x)platform_reboot();
+            else if(input.pad_y)platform_power_off();
+        } else if(input.pad_guide)guide_menu=true;
+        else game_update(&game,&input,dt);
+#else
         game_update(&game,&input,dt);
+#endif
         game_render(&renderer,&game);
 #ifdef SETE_XENON
         /* mostra o FPS medido e limita a 30 */
         char fps[16];
         snprintf(fps,sizeof(fps),"FPS %d",dt>0.001f?(int)(1.0f/dt+0.5f):0);
         renderer_text(&renderer,2,2,fps,0x00FFFF00u,1);
+        if(guide_menu) {
+            renderer_rect(&renderer,60,60,200,80,0x00000000u);
+            renderer_text_center(&renderer,70,"MENU",0x00FFFFFFu,2);
+            renderer_text_center(&renderer,96,"A - CONTINUAR",0x00FFFFFFu,1);
+            renderer_text_center(&renderer,110,"X - REINICIAR CONSOLE",0x00FFFFFFu,1);
+            renderer_text_center(&renderer,124,"Y - DESLIGAR",0x00FFFFFFu,1);
+        }
         while(platform_time()-now<1.0/30.0){}
 #endif
         platform_present(&platform,renderer.pixels,renderer.width,renderer.height);

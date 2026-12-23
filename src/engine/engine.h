@@ -41,6 +41,7 @@ typedef struct {
     float look_y;
     bool pad_a, pad_b, pad_x, pad_y;
     bool pad_start, pad_back;
+    bool pad_guide;     /* botao central do controle */
     bool pad_lb, pad_rb, pad_lt, pad_rt;
 } InputState;
 
