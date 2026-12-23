@@ -8,6 +8,14 @@
 #define GAME_H 200
 #define MAX_TREES 760
 #define FRAGMENT_COUNT 7
+#ifndef RENDER_SS
+#ifdef SETE_XENON
+#define RENDER_SS 2   /* 640x400 internos; a interface continua em 320x200 */
+#else
+#define RENDER_SS 1
+#endif
+#endif
+#define RENDER_STRIPES 6
 #define PI_F 3.14159265358979323846f
 
 #if defined(__GNUC__)
@@ -55,6 +63,7 @@ typedef struct {
     float pitch;
     bool flashlight;
     float flash_power;
+    int pw, ph, ss;      /* tamanho real do buffer e escala */
 } Renderer;
 
 typedef enum {
@@ -82,6 +91,7 @@ typedef struct {
 typedef struct {
     Scene scene;
     float player_x, player_z, player_yaw;
+    float player_pitch;
     float car_x, car_z, car_yaw, car_speed;
     float elapsed;
     float scene_time;
@@ -144,6 +154,11 @@ void game_render(Renderer *r, const Game *g);
 void game_collect_fragment(Game *g, int index);
 bool game_self_test(void);
 
+/* A plataforma pode trocar por uma versao paralela: chama job(k) para k=0..5. */
+typedef void (*RenderJob)(int stripe);
+extern void (*renderer_parallel)(RenderJob job);
+void renderer_flush(Renderer *r);
+void renderer_set_scale(Renderer *r, int ss);
 bool renderer_init(Renderer *r, int width, int height);
 void renderer_destroy(Renderer *r);
 void renderer_begin(Renderer *r, Vec3 camera, float yaw, float pitch, bool flashlight);

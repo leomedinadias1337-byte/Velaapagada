@@ -148,11 +148,13 @@ int main(void) {
     CHECK(r.pixels!=NULL && r.depth!=NULL);
     renderer_begin(&r,sg_v3(0,0,0),0.0f,0.0f,false);
     renderer_triangle(&r,sg_v3(-1,-0.5f,0.10f),sg_v3(1,-0.5f,2.0f),sg_v3(0,1.0f,2.0f),0x00ffffffu);
+    renderer_flush(&r);
     int clipped_pixels=0;
     for(int i=0;i<GAME_W*GAME_H;i++)if(r.depth[i]<1.0e9f)clipped_pixels++;
     CHECK(clipped_pixels>0);
     renderer_begin(&r,sg_v3(0,0,0),0.0f,0.0f,false);
     renderer_triangle(&r,sg_v3(-1,-0.5f,0.05f),sg_v3(1,-0.5f,0.10f),sg_v3(0,1.0f,0.10f),0x00ffffffu);
+    renderer_flush(&r);
     int behind_pixels=0;
     for(int i=0;i<GAME_W*GAME_H;i++)if(r.depth[i]<1.0e9f)behind_pixels++;
     CHECK(behind_pixels==0);

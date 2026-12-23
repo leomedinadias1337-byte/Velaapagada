@@ -9,10 +9,10 @@ CC := $(CROSS_COMPILE)gcc
 OBJCOPY := $(CROSS_COMPILE)objcopy
 include $(DEVKITXENON)/rules
 
-CFLAGS = -O3 -std=gnu99 -Wall -Wextra $(MACHDEP) -DSETE_XENON -fno-strict-aliasing -ffunction-sections -fdata-sections -Isrc -I$(DEVKITXENON)/usr/include
+CFLAGS = -O3 -ffast-math -funroll-loops -mtune=cell -std=gnu99 -Wall -Wextra $(MACHDEP) -DSETE_XENON -fno-strict-aliasing -ffunction-sections -fdata-sections -Isrc -I$(DEVKITXENON)/usr/include
 LDFLAGS = -L$(DEVKITXENON)/xenon/lib/32 -L$(DEVKITXENON)/usr/lib -T $(DEVKITXENON)/app.lds -Wl,--gc-sections -Wl,-Map,$(BUILD_DIR)/$(APP).map
 LDLIBS := -lxenon -lm
-SRC := src/main.c src/engine/renderer.c src/engine/font.c src/engine/world.c src/engine/game.c src/platform/platform_xenon.c
+SRC := src/main.c src/engine/renderer.c src/engine/font.c src/engine/world.c src/engine/game.c src/platform/platform_xenon.c src/platform/platform_threads.c
 OBJ := $(patsubst src/%.c,$(BUILD_DIR)/%.o,$(SRC))
 
 .PHONY: all clean check-env

@@ -28,7 +28,7 @@ void game_init(Game *g) {
     g->flashlight_charge=100.0f;
     g->flashlight_on=true;
     g->show_controls=true;
-    snprintf(g->message,sizeof(g->message),"PRESSIONE ENTER PARA INICIAR");
+    snprintf(g->message,sizeof(g->message),"APERTE A PARA INICIAR");
     g->message_timer=0;
 }
 
@@ -131,8 +131,8 @@ static bool cabin_crossing_blocked(const Game *g,float ox,float oz,float nx,floa
 }
 
 static void update_drive(Game *g,const InputState *in,float dt) {
-    float throttle=(key_down(in,KEY_W)||key_down(in,KEY_UP)||in->pad_rt)?1.0f:0.0f;
-    float brake=(key_down(in,KEY_S)||key_down(in,KEY_DOWN)||in->pad_lt)?1.0f:0.0f;
+    float throttle=(key_down(in,KEY_W)||key_down(in,KEY_UP)||in->pad_rt||in->move_y>0.3f)?1.0f:0.0f;
+    float brake=(key_down(in,KEY_S)||key_down(in,KEY_DOWN)||in->pad_lt||in->move_y<-0.3f)?1.0f:0.0f;
     float steer=0.0f;
     if(key_down(in,KEY_A)||key_down(in,KEY_LEFT))steer-=1.0f;
     if(key_down(in,KEY_D)||key_down(in,KEY_RIGHT))steer+=1.0f;
@@ -150,13 +150,13 @@ static void update_drive(Game *g,const InputState *in,float dt) {
         g->scene=SCENE_CRASHED;
         g->scene_time=0;
         g->car_speed=0;
-        set_message(g,"O MOTOR MORREU. SAIA DO CARRO - PRESSIONE E",8.0f);
+        set_message(g,"O MOTOR MORREU. APERTE A PARA SAIR",8.0f);
     }
     if(g->scene_time>24.0f) {
         g->scene=SCENE_CRASHED;
         g->scene_time=0;
         g->car_speed=0;
-        set_message(g,"O CARRO PERDEU O CONTROLE. SAIA - PRESSIONE E",8.0f);
+        set_message(g,"O CARRO PERDEU O CONTROLE. APERTE A",8.0f);
     }
 }
 
@@ -166,6 +166,8 @@ static void update_exploration(Game *g,const InputState *in,float dt) {
     if(key_down(in,KEY_RIGHT))turn+=1.8f*dt;
     g->player_yaw += turn;
     g->player_yaw=fmodf(g->player_yaw,2.0f*PI_F);
+
+    g->player_pitch=sg_clampf(g->player_pitch-in->look_y*dt*1.4f,-0.55f,0.55f);
 
     float forward=0.0f,strafe=0.0f;
     if(key_down(in,KEY_W)||key_down(in,KEY_UP))forward+=1.0f;
@@ -318,7 +320,7 @@ void game_update(Game *g,const InputState *in,float dt) {
         if(key_pressed(in,KEY_ENTER)||in->pad_a||in->pad_start) {
             if(g->menu_selection==0)game_start(g);
             else if(g->menu_selection==1) set_message(g,"AINDA NAO HA UM ARQUIVO DE SALVAMENTO.",3.0f);
-            else if(g->menu_selection==2) set_message(g,"OPCOES: USE F PARA LANTERNA E SHIFT PARA CORRER.",4.0f);
+            else if(g->menu_selection==2) set_message(g,"OPCOES: X LANTERNA, RT CORRER.",4.0f);
             else if(g->menu_selection==3) { g->show_controls=!g->show_controls; }
             else set_message(g,"SETE FRAGMENTOS - PROJETO INDEPENDENTE.",3.0f);
         }
@@ -432,7 +434,7 @@ static void render_map(Renderer *r,const Game *g) {
     } else {
         renderer_text(r,20,174,"MAPA INCOMPLETO - CADA PECA REVELA UMA ROTA",C(181,184,165),1);
     }
-    renderer_text(r,20,185,"ESC / Y: VOLTAR",C(155,164,151),1);
+    renderer_text(r,20,185,"B / Y: VOLTAR",C(155,164,151),1);
 }
 
 static void render_journal(Renderer *r,const Game *g) {
@@ -449,7 +451,7 @@ static void render_journal(Renderer *r,const Game *g) {
     renderer_text(r,48,150,"A CABANA NAO E UM ABRIGO.",C(62,36,32),1);
     char count[48];snprintf(count,sizeof(count),"FRAGMENTOS: %d / 7",g->fragments);
     renderer_text(r,48,169,count,C(51,43,31),1);
-    renderer_text_center(r,185,"J / ESC: FECHAR",C(51,43,31),1);
+    renderer_text_center(r,185,"BACK / B: FECHAR",C(51,43,31),1);
 }
 
 static void render_menu(Renderer *r,const Game *g) {
@@ -465,10 +467,11 @@ static void render_menu(Renderer *r,const Game *g) {
         if(i==g->menu_selection)renderer_text(r,87,99+i*13,">",C(183,80,68),1);
         renderer_text(r,100,99+i*13,items[i],c,1);
     }
-    renderer_text_center(r,176,"WASD / SETAS  -  E INTERAGIR  -  F LANTERNA",C(91,105,97),1);
+    renderer_text_center(r,176,"ANALOGICOS  -  A INTERAGIR  -  X LANTERNA",C(91,105,97),1);
     if(g->show_controls) {
         renderer_rect(r,35,138,250,32,C(25,32,29));
-        renderer_text_center(r,145,"SHIFT CORRER  M MAPA  J DIARIO  ESC PAUSA",C(157,167,149),1);
+        renderer_text_center(r,143,"RT CORRER  Y MAPA  BACK DIARIO",C(157,167,149),1);
+        renderer_text_center(r,156,"START PAUSA  RB QUALIDADE",C(157,167,149),1);
     }
 }
 
@@ -477,13 +480,13 @@ static void render_hud(Renderer *r,const Game *g) {
     if(g->scene==SCENE_DRIVING) {
         renderer_rect(r,6,6,176,22,C(8,11,12));
         renderer_text(r,12,13,"DIRIJA ATE A CABANA",C(210,205,178),1);
-        renderer_text(r,8,r->height-42,"W / SETA CIMA: ACELERAR     S: FREAR",C(184,189,171),1);
+        renderer_text(r,8,r->height-42,"ANALOGICO OU RT: ACELERAR   LT: FREAR",C(184,189,171),1);
         return;
     }
     if(g->scene==SCENE_CRASHED) {
         renderer_rect(r,0,r->height-39,r->width,39,C(8,10,10));
         renderer_text_center(r,r->height-29,"O CARRO FOI DESTRUIDO.",C(219,203,173),1);
-        renderer_text_center(r,r->height-17,"PRESSIONE E / A PARA SAIR",C(202,181,144),1);
+        renderer_text_center(r,r->height-17,"APERTE A PARA SAIR",C(202,181,144),1);
         return;
     }
     renderer_rect(r,5,5,112,21,C(7,10,10));
@@ -538,9 +541,13 @@ void game_render(Renderer *r,const Game *g) {
         float bob=(g->scene==SCENE_EXPLORING)?sinf(g->camera_bob)*0.035f:0.0f;
         cam=sg_v3(g->player_x,world_height(g->player_x,g->player_z)+(g->crouched?0.95f:1.65f)+bob,g->player_z);
     }
-    renderer_begin(r,cam,yaw,0.0f,flash);
-    world_render(r,g);
-    render_slender(r,g);
+    float pitch=g->scene==SCENE_EXPLORING?g->player_pitch:0.0f;
+    renderer_begin(r,cam,yaw,pitch,flash);
+    /* telas cheias nao precisam desenhar o mundo por baixo */
+    if(g->scene==SCENE_DRIVING||g->scene==SCENE_CRASHED||g->scene==SCENE_EXPLORING) {
+        world_render(r,g);
+        render_slender(r,g);
+    }
     if(g->scene==SCENE_EXPLORING && g->flicker_timer>0.0f && fmodf(g->elapsed*8.0f,1.0f)<0.17f)
         renderer_rect(r,0,0,r->width,r->height,C(4,5,6));
 
@@ -554,21 +561,21 @@ void game_render(Renderer *r,const Game *g) {
         renderer_rect(r,0,0,r->width,r->height,C(9,5,7));
         renderer_text_center(r,62,"VOCE FOI ENCONTRADO",C(177,83,76),2);
         renderer_text_center(r,101,"A FLORESTA FICOU EM SILENCIO.",C(152,142,129),1);
-        renderer_text_center(r,132,"ENTER / A: TENTAR NOVAMENTE",C(204,193,164),1);
-        renderer_text_center(r,148,"ESC / B: MENU",C(125,133,122),1);
+        renderer_text_center(r,132,"A: TENTAR NOVAMENTE",C(204,193,164),1);
+        renderer_text_center(r,148,"B: MENU",C(125,133,122),1);
     } else if(g->scene==SCENE_FINISHED) {
         renderer_rect(r,0,0,r->width,r->height,C(6,11,11));
         renderer_text_center(r,49,"A ESTRADA DE VOLTA",C(197,207,183),2);
         renderer_text_center(r,84,"OS SETE FRAGMENTOS FORMARAM O CAMINHO.",C(172,181,161),1);
         renderer_text_center(r,103,"VOCE NAO OLHOU PARA TRAS.",C(172,181,161),1);
-        renderer_text_center(r,142,"ENTER / A: MENU PRINCIPAL",C(204,192,160),1);
+        renderer_text_center(r,142,"A: MENU PRINCIPAL",C(204,192,160),1);
     } else {
         render_hud(r,g);
         if(g->paused) {
             renderer_rect(r,55,55,210,88,C(8,12,12));
             renderer_text_center(r,69,"PAUSADO",C(211,209,187),2);
-            renderer_text_center(r,100,"A / E: CONTINUAR",C(183,189,169),1);
-            renderer_text_center(r,116,"M: MAPA  -  J: DIARIO",C(138,153,140),1);
+            renderer_text_center(r,100,"A OU START: CONTINUAR",C(183,189,169),1);
+            renderer_text_center(r,116,"BOTAO CENTRAL: MENU",C(138,153,140),1);
         }
     }
 }

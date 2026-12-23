@@ -180,16 +180,17 @@ static void render_creek(Renderer *r) {
     }
 }
 
-static void render_tree(Renderer *r,const Tree *t) {
+static void render_tree(Renderer *r,const Tree *t,float d2) {
+    int sides=d2<20.0f*20.0f?9:(d2<40.0f*40.0f?6:4);
     float ground=world_height(t->x,t->z);
     float h=t->height, rad=t->radius;
     uint32_t bark=(t->seed&1u)?C(52,38,29):C(61,43,32);
     uint32_t leaf=(t->seed&2u)?C(24,48,31):C(29,55,34);
     uint32_t leaf2=(t->seed&4u)?C(34,63,39):C(21,43,31);
-    renderer_cylinder(r,t->x,ground,t->z,rad*0.20f,h*0.35f,bark,5);
-    renderer_cone(r,t->x,ground+h*0.16f,t->z,rad,h*0.51f,leaf,6);
-    renderer_cone(r,t->x,ground+h*0.39f,t->z,rad*0.78f,h*0.45f,leaf2,6);
-    renderer_cone(r,t->x,ground+h*0.60f,t->z,rad*0.52f,h*0.39f,leaf,6);
+    renderer_cylinder(r,t->x,ground,t->z,rad*0.20f,h*0.35f,bark,sides);
+    renderer_cone(r,t->x,ground+h*0.16f,t->z,rad,h*0.51f,leaf,sides);
+    renderer_cone(r,t->x,ground+h*0.39f,t->z,rad*0.78f,h*0.45f,leaf2,sides);
+    renderer_cone(r,t->x,ground+h*0.60f,t->z,rad*0.52f,h*0.39f,leaf,sides);
 }
 
 static void render_underbrush(Renderer *r) {
@@ -396,9 +397,13 @@ void world_render(Renderer *r,const Game *g) {
     for(int i=0;i<FRAGMENT_COUNT;i++) render_site(r,i);
     render_cabin(r,g);
     /* Draw nearby trees only; the far forest dissolves naturally into fog. */
+    float sy=sinf(r->yaw), cy=cosf(r->yaw);
     for(int i=0;i<tree_count;i++) {
         const Tree *t=&trees[i];
-        if(sg_dist2(t->x,t->z,r->camera.x,r->camera.z)<78.0f*78.0f) render_tree(r,t);
+        float dx=t->x-r->camera.x, dz=t->z-r->camera.z, d2=dx*dx+dz*dz;
+        float ahead=dx*sy+dz*cy, side=dx*cy-dz*sy;
+        /* ignora o que esta atras ou fora da tela */
+        if(d2<68.0f*68.0f && ahead>-3.0f && fabsf(side)<ahead*1.15f+5.0f) render_tree(r,t,d2);
     }
     render_underbrush(r);
     for(int i=0;i<FRAGMENT_COUNT;i++) render_fragment(r,g,i);

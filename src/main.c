@@ -35,6 +35,7 @@ static bool make_snapshot(const char *path,bool forest) {
     }
     g.message_timer=0;
     game_render(&r,&g);
+    renderer_flush(&r);
     bool ok=renderer_write_ppm(&r,path);
     renderer_destroy(&r);
     return ok;
@@ -70,6 +71,7 @@ int main(int argc,char **argv) {
     bool running=true;
 #ifdef SETE_XENON
     bool guide_menu=false;
+    bool rb_before=false;
 #endif
     while(running) {
         InputState input;platform_poll(&platform,&input);
@@ -78,6 +80,9 @@ int main(int argc,char **argv) {
         float dt=(float)(now-previous);previous=now;
         if(dt>0.08f)dt=0.08f;
 #ifdef SETE_XENON
+        /* RB alterna entre imagem nitida (640x400) e rapida (320x200) */
+        if(input.pad_rb&&!rb_before)renderer_set_scale(&renderer,renderer.ss==2?1:2);
+        rb_before=input.pad_rb;
         if(guide_menu) {
             if(input.pad_a||input.pad_b||input.pad_guide)guide_menu=false;
             else if(input.pad_x)platform_reboot();
@@ -91,7 +96,7 @@ int main(int argc,char **argv) {
 #ifdef SETE_XENON
         /* mostra o FPS medido e limita a 30 */
         char fps[16];
-        snprintf(fps,sizeof(fps),"FPS %d",dt>0.001f?(int)(1.0f/dt+0.5f):0);
+        snprintf(fps,sizeof(fps),"FPS %d %s",dt>0.001f?(int)(1.0f/dt+0.5f):0,renderer.ss==2?"HD":"SD");
         renderer_text(&renderer,2,2,fps,0x00FFFF00u,1);
         if(guide_menu) {
             renderer_rect(&renderer,60,60,200,80,0x00000000u);
@@ -100,9 +105,13 @@ int main(int argc,char **argv) {
             renderer_text_center(&renderer,110,"X - REINICIAR CONSOLE",0x00FFFFFFu,1);
             renderer_text_center(&renderer,124,"Y - DESLIGAR",0x00FFFFFFu,1);
         }
-        while(platform_time()-now<1.0/30.0){}
+        if(!platform_has_pad())renderer_text(&renderer,70,2,"SEM CONTROLE - LIGUE E APERTE UM BOTAO",0x00FF5050u,1);
 #endif
-        platform_present(&platform,renderer.pixels,renderer.width,renderer.height);
+        renderer_flush(&renderer);
+        platform_present(&platform,renderer.pixels,renderer.pw,renderer.ph);
+#ifdef SETE_XENON
+        while(platform_time()-now<1.0/30.0)platform_idle();
+#endif
     }
     platform_shutdown(&platform);
     renderer_destroy(&renderer);

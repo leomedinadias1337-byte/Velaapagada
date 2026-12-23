@@ -17,12 +17,25 @@ static uint32_t mix_color(uint32_t a, uint32_t b, float t) {
     return RGB(r,g,bl);
 }
 
+#define MAX_TRIS 48000
+typedef struct { float x[3], y[3], z[3]; int minx, maxx, miny, maxy; uint32_t color; } ScreenTri;
+static ScreenTri tris[MAX_TRIS];
+static int tri_count;
+static Renderer *job_target;
+static bool job_clear, job_red;
+static float cam_cy, cam_sy, cam_cp, cam_sp;
+static void run_serial(RenderJob job) { for(int k=0;k<RENDER_STRIPES;k++) job(k); }
+void (*renderer_parallel)(RenderJob job) = run_serial;
+
 bool renderer_init(Renderer *r, int width, int height) {
     if (!r || width < 64 || height < 48 || width > 1920 || height > 1080) return false;
     memset(r, 0, sizeof(*r));
     r->width = width;
     r->height = height;
-    size_t count = (size_t)width * (size_t)height;
+    r->ss = RENDER_SS;
+    r->pw = width * RENDER_SS;
+    r->ph = height * RENDER_SS;
+    size_t count = (size_t)r->pw * (size_t)r->ph;
     r->pixels = (uint32_t *)malloc(count * sizeof(uint32_t));
     r->depth = (float *)malloc(count * sizeof(float));
     if (!r->pixels || !r->depth) {
@@ -32,27 +45,120 @@ bool renderer_init(Renderer *r, int width, int height) {
     return true;
 }
 
+/* troca a resolucao interna: 1 = 320x200, ate RENDER_SS (o buffer alocado) */
+void renderer_set_scale(Renderer *r, int ss) {
+    if (ss < 1 || ss > RENDER_SS) return;
+    r->ss = ss;
+    r->pw = r->width * ss;
+    r->ph = r->height * ss;
+}
+
 void renderer_destroy(Renderer *r) {
     if (!r) return;
     free(r->pixels);
     free(r->depth);
     memset(r, 0, sizeof(*r));
+    tri_count = 0;
+    job_clear = false;
+}
+
+/* Faixas intercaladas de 8 linhas: cada uma pertence a um unico thread. */
+#define OWNS(y,k) ((((y)>>3) % RENDER_STRIPES) == (k))
+
+static void sky_rows(Renderer *r, int k) {
+    uint32_t top = job_red ? RGB(21,9,12) : RGB(8,13,19);
+    uint32_t horizon = job_red ? RGB(48,20,18) : RGB(23,31,35);
+    for (int y = 0; y < r->ph; ++y) {
+        if (!OWNS(y,k)) continue;
+        float t = (float)y / (float)r->ph;
+        uint32_t c = mix_color(top, horizon, sg_clampf(t * 1.7f, 0, 1));
+        uint32_t *row = r->pixels + (size_t)y*r->pw;
+        float *d = r->depth + (size_t)y*r->pw;
+        for (int x = 0; x < r->pw; ++x) { row[x] = c; d[x] = 1.0e9f; }
+    }
+    /* Sparse cold stars; fixed positions avoid frame-to-frame shimmer. */
+    for (int i = 0; i < 38; i += 3) {
+        int x = ((i * 73 + (i*i*11)) % r->width) * r->ss;
+        int y = ((i * 29 + 7) % (r->height / 3)) * r->ss;
+        if (OWNS(y,k)) r->pixels[(size_t)y*r->pw+x] = RGB(83,91,93);
+    }
+}
+
+static void raster_rows(Renderer *r, const ScreenTri *t, int k) {
+    const float ax=t->x[0],ay=t->y[0],bx=t->x[1],by=t->y[1],cx=t->x[2],cy=t->y[2];
+    float area = (cx-ax)*(by-ay) - (cy-ay)*(bx-ax);
+    float inv = 1.0f/area;
+    float d0x=(cy-by)*inv, d1x=(ay-cy)*inv;
+    for (int y=t->miny; y<=t->maxy; ++y) {
+        if (!OWNS(y,k)) continue;
+        float px=(float)t->minx+0.5f, py=(float)y+0.5f;
+        float w0=((px-bx)*(cy-by)-(py-by)*(cx-bx))*inv;
+        float w1=((px-cx)*(ay-cy)-(py-cy)*(ax-cx))*inv;
+        uint32_t *row=r->pixels+(size_t)y*r->pw;
+        float *depth=r->depth+(size_t)y*r->pw;
+        bool hit=false;
+        for (int x=t->minx; x<=t->maxx; ++x, w0+=d0x, w1+=d1x) {
+            float w2=1.0f-w0-w1;
+            if (w0 < -0.0001f || w1 < -0.0001f || w2 < -0.0001f) { if(hit)break; continue; }
+            hit=true;
+            float z = w0*t->z[0] + w1*t->z[1] + w2*t->z[2];
+            if (z < depth[x]) { depth[x]=z; row[x]=t->color; }
+        }
+    }
+}
+
+/* Luz por pixel: neblina pela distancia e facho redondo da lanterna. */
+static void light_rows(Renderer *r, int k) {
+    const float hx=(float)r->pw*0.5f, hy=(float)r->ph*0.52f;
+    const float inv_r2=1.0f/((float)r->ph*(float)r->ph*0.36f);
+    for (int y=0; y<r->ph; ++y) {
+        if (!OWNS(y,k)) continue;
+        uint32_t *row=r->pixels+(size_t)y*r->pw;
+        const float *depth=r->depth+(size_t)y*r->pw;
+        float dy2=((float)y-hy)*((float)y-hy);
+        for (int x=0; x<r->pw; ++x) {
+            float z=depth[x];
+            if (z > 5.0e8f) continue;
+            float light=1.0f - z*0.004f;
+            if (light < 0.65f) light=0.65f;
+            float beam=0.0f;
+            if (r->flashlight && z < 34.0f) {
+                float c=1.0f - (((float)x-hx)*((float)x-hx)+dy2)*inv_r2;
+                if (c > 0.0f) { beam = c*(1.0f - z/34.0f); light += beam*1.25f; }
+            }
+            float fog=(z-24.0f)*(1.0f/80.0f);
+            if (fog < 0.0f) fog=0.0f;
+            if (fog > 0.85f) fog=0.85f;
+            fog *= 1.0f - beam*0.6f;
+            int f=(int)(fog*256.0f), l=(int)(light*(256-f));
+            uint32_t c=row[x];
+            int cr=(int)((GET_R(c)*l + 14u*f)>>8), cg=(int)((GET_G(c)*l + 20u*f)>>8), cb=(int)((GET_B(c)*l + 22u*f)>>8);
+            if (cr>255) cr=255;
+            if (cg>255) cg=255;
+            if (cb>255) cb=255;
+            row[x]=RGB(cr,cg,cb);
+        }
+    }
+}
+
+static void frame_job(int k) {
+    Renderer *r=job_target;
+    sky_rows(r,k);
+    for (int i=0;i<tri_count;i++) raster_rows(r,&tris[i],k);
+    light_rows(r,k);
+}
+
+void renderer_flush(Renderer *r) {
+    if (!r || !r->pixels || !job_clear) return;
+    job_target=r;
+    renderer_parallel(frame_job);
+    job_clear=false;
+    tri_count=0;
 }
 
 void renderer_sky(Renderer *r, bool red_tint) {
-    uint32_t top = red_tint ? RGB(21,9,12) : RGB(8,13,19);
-    uint32_t horizon = red_tint ? RGB(48,20,18) : RGB(23,31,35);
-    for (int y = 0; y < r->height; ++y) {
-        float t = (float)y / (float)r->height;
-        uint32_t c = mix_color(top, horizon, sg_clampf(t * 1.7f, 0, 1));
-        for (int x = 0; x < r->width; ++x) r->pixels[y*r->width+x] = c;
-    }
-    /* Sparse cold stars; fixed positions avoid frame-to-frame shimmer. */
-    for (int i = 0; i < 38; ++i) {
-        int x = (i * 73 + (i*i*11)) % r->width;
-        int y = (i * 29 + 7) % (r->height / 3);
-        if ((i % 3) == 0) renderer_rect(r, x, y, 1, 1, RGB(83,91,93));
-    }
+    job_red = red_tint;
+    (void)r;
 }
 
 void renderer_begin(Renderer *r, Vec3 camera, float yaw, float pitch, bool flashlight) {
@@ -62,29 +168,24 @@ void renderer_begin(Renderer *r, Vec3 camera, float yaw, float pitch, bool flash
     r->pitch = pitch;
     r->flashlight = flashlight;
     r->flash_power = flashlight ? 1.0f : 0.0f;
-    renderer_sky(r, false);
-    size_t n = (size_t)r->width * (size_t)r->height;
-    for (size_t i = 0; i < n; ++i) r->depth[i] = 1.0e9f;
+    cam_cy=cosf(yaw); cam_sy=sinf(yaw); cam_cp=cosf(pitch); cam_sp=sinf(pitch);
+    tri_count = 0;
+    job_clear = true;
+    job_red = false;
 }
 
 typedef struct { float x, y, z; } CameraVertex;
-
-static inline float edgef(float ax,float ay,float bx,float by,float px,float py) {
-    return (px-ax)*(by-ay) - (py-ay)*(bx-ax);
-}
 
 static CameraVertex world_to_camera(const Renderer *r, Vec3 p) {
     float dx = p.x - r->camera.x;
     float dy = p.y - r->camera.y;
     float dz = p.z - r->camera.z;
-    float cy = cosf(r->yaw), syaw = sinf(r->yaw);
-    float lx = dx * cy - dz * syaw;
-    float lz = dx * syaw + dz * cy;
-    float cp = cosf(r->pitch), sp = sinf(r->pitch);
+    float lx = dx * cam_cy - dz * cam_sy;
+    float lz = dx * cam_sy + dz * cam_cy;
     CameraVertex out;
     out.x = lx;
-    out.y = dy * cp - lz * sp;
-    out.z = dy * sp + lz * cp;
+    out.y = dy * cam_cp - lz * cam_sp;
+    out.z = dy * cam_sp + lz * cam_cp;
     return out;
 }
 
@@ -93,87 +194,52 @@ static CameraVertex camera_lerp(CameraVertex a, CameraVertex b, float t) {
     return o;
 }
 
-static void raster_screen_triangle(Renderer *r,
-                                   float ax,float ay,float az,
-                                   float bx,float by,float bz,
-                                   float cx,float cy,float cz,
-                                   uint32_t color) {
-    float area = edgef(ax,ay,bx,by,cx,cy);
-    if (fabsf(area) < 0.0001f) return;
-    int minx = (int)floorf(fminf(ax, fminf(bx,cx)));
-    int maxx = (int)ceilf(fmaxf(ax, fmaxf(bx,cx)));
-    int miny = (int)floorf(fminf(ay, fminf(by,cy)));
-    int maxy = (int)ceilf(fmaxf(ay, fmaxf(by,cy)));
-    if (minx < 0) minx = 0;
-    if (miny < 0) miny = 0;
-    if (maxx >= r->width) maxx = r->width-1;
-    if (maxy >= r->height) maxy = r->height-1;
-    if (minx > maxx || miny > maxy) return;
-    float inv_area = 1.0f/area;
-    for (int y=miny; y<=maxy; ++y) {
-        for (int x=minx; x<=maxx; ++x) {
-            float px=(float)x+0.5f, py=(float)y+0.5f;
-            float w0=edgef(bx,by,cx,cy,px,py)*inv_area;
-            float w1=edgef(cx,cy,ax,ay,px,py)*inv_area;
-            float w2=1.0f-w0-w1;
-            if (w0 < -0.0001f || w1 < -0.0001f || w2 < -0.0001f) continue;
-            float z = w0*az + w1*bz + w2*cz;
-            size_t idx=(size_t)y*(size_t)r->width+(size_t)x;
-            if (z < r->depth[idx]) {
-                r->depth[idx]=z;
-                r->pixels[idx]=color;
-            }
-        }
+static void push_triangle(Renderer *r, CameraVertex a, CameraVertex b, CameraVertex c, uint32_t color) {
+    if (tri_count >= MAX_TRIS) return;
+    const float focal = (float)r->ph * 0.82f;
+    ScreenTri *t=&tris[tri_count];
+    CameraVertex v[3]={a,b,c};
+    for (int i=0;i<3;i++) {
+        float iz=focal/v[i].z;
+        t->x[i]=(float)r->pw*0.5f + v[i].x*iz;
+        t->y[i]=(float)r->ph*0.52f - v[i].y*iz;
+        t->z[i]=v[i].z;
     }
-}
-
-static void project_camera(const Renderer *r, CameraVertex p, float *sx, float *sy) {
-    const float focal = (float)r->height * 0.82f;
-    *sx = (float)r->width * 0.5f + (p.x / p.z) * focal;
-    *sy = (float)r->height * 0.52f - (p.y / p.z) * focal;
+    float area=(t->x[2]-t->x[0])*(t->y[1]-t->y[0]) - (t->y[2]-t->y[0])*(t->x[1]-t->x[0]);
+    if (fabsf(area) < 0.0001f) return;
+    float lx=fminf(t->x[0],fminf(t->x[1],t->x[2])), hx=fmaxf(t->x[0],fmaxf(t->x[1],t->x[2]));
+    float ly=fminf(t->y[0],fminf(t->y[1],t->y[2])), hy=fmaxf(t->y[0],fmaxf(t->y[1],t->y[2]));
+    if (hx < 0 || hy < 0 || lx >= (float)r->pw || ly >= (float)r->ph) return;
+    t->minx = lx < 0 ? 0 : (int)lx;
+    t->miny = ly < 0 ? 0 : (int)ly;
+    t->maxx = hx >= (float)(r->pw-1) ? r->pw-1 : (int)hx+1;
+    t->maxy = hy >= (float)(r->ph-1) ? r->ph-1 : (int)hy+1;
+    t->color=color;
+    tri_count++;
 }
 
 void renderer_triangle(Renderer *r, Vec3 a, Vec3 b, Vec3 c, uint32_t color) {
     if(!r||!r->pixels)return;
-    /* Flat shading from world-space face normal and the flashlight cone. */
+    CameraVertex input[3]={world_to_camera(r,a),world_to_camera(r,b),world_to_camera(r,c)};
+    const float near_z=0.18f;
+    if(input[0].z<near_z && input[1].z<near_z && input[2].z<near_z)return;
+    /* Flat shading from the world-space face normal. */
     Vec3 u = sg_v3(b.x-a.x,b.y-a.y,b.z-a.z);
     Vec3 v = sg_v3(c.x-a.x,c.y-a.y,c.z-a.z);
     Vec3 n = sg_v3(u.y*v.z-u.z*v.y, u.z*v.x-u.x*v.z, u.x*v.y-u.y*v.x);
     float nl = sqrtf(n.x*n.x+n.y*n.y+n.z*n.z);
     float diffuse = 0.0f;
-    if (nl > 0.0001f) {
-        n.x/=nl; n.y/=nl; n.z/=nl;
-        diffuse = fmaxf(0.0f, n.x*(-0.28f) + n.y*0.86f + n.z*(-0.42f));
-    }
-    float cxw=(a.x+b.x+c.x)/3.0f, cyw=(a.y+b.y+c.y)/3.0f, czw=(a.z+b.z+c.z)/3.0f;
-    float dx=cxw-r->camera.x, dy=cyw-r->camera.y, dz=czw-r->camera.z;
-    float dist=sqrtf(dx*dx+dy*dy+dz*dz);
-    float invd = dist > 0.001f ? 1.0f/dist : 0.0f;
-    float forward = (dx*sinf(r->yaw) + dz*cosf(r->yaw)) * invd;
-    float flash = 0.0f;
-    if (r->flashlight && forward > 0.70f && dist < 34.0f) {
-        float cone = sg_clampf((forward-0.70f)/0.30f,0,1);
-        float range = 1.0f - dist/34.0f;
-        flash = cone * range * 1.15f;
-    }
-    float brightness = 0.44f + diffuse*0.43f + flash;
-    if (brightness > 1.45f) brightness = 1.45f;
-    if (dist > 65.0f && flash < 0.01f) brightness *= 0.85f;
+    if (nl > 0.0001f) diffuse = fmaxf(0.0f, (n.x*(-0.45f) + n.y*0.80f + n.z*(-0.40f))/nl);
+    float brightness = 0.50f + diffuse*0.72f;
     int sr=(int)(GET_R(color)*brightness), sg=(int)(GET_G(color)*brightness), sb=(int)(GET_B(color)*brightness);
     if(sr>255)sr=255;
     if(sg>255)sg=255;
     if(sb>255)sb=255;
     uint32_t shaded = RGB(sr,sg,sb);
-    float fog = sg_clampf((dist - 32.0f)/105.0f, 0.0f, 0.78f);
-    if (flash > 0.2f) fog *= 0.48f;
-    shaded = mix_color(shaded, RGB(14,20,22), fog);
 
-    /* Near-plane clipping: never discard an entire terrain polygon just
-       because one corner crosses the camera. This keeps the ground continuous. */
-    CameraVertex input[3]={world_to_camera(r,a),world_to_camera(r,b),world_to_camera(r,c)};
+    /* Near-plane clipping keeps the ground continuous. */
     CameraVertex poly[5];
     int count=0;
-    const float near_z=0.18f;
     for(int i=0;i<3;i++) {
         CameraVertex cur=input[i], prev=input[(i+2)%3];
         bool cur_in=cur.z>=near_z, prev_in=prev.z>=near_z;
@@ -183,15 +249,7 @@ void renderer_triangle(Renderer *r, Vec3 a, Vec3 b, Vec3 c, uint32_t color) {
         }
         if(cur_in && count<5)poly[count++]=cur;
     }
-    if(count<3)return;
-    for(int i=1;i<count-1;i++) {
-        CameraVertex p0=poly[0],p1=poly[i],p2=poly[i+1];
-        float ax,ay,bx,by,cx,cy;
-        project_camera(r,p0,&ax,&ay);
-        project_camera(r,p1,&bx,&by);
-        project_camera(r,p2,&cx,&cy);
-        raster_screen_triangle(r,ax,ay,p0.z,bx,by,p1.z,cx,cy,p2.z,shaded);
-    }
+    for(int i=1;i<count-1;i++) push_triangle(r,poly[0],poly[i],poly[i+1],shaded);
 }
 
 void renderer_box(Renderer *r, Vec3 c, Vec3 s, uint32_t color) {
@@ -250,19 +308,20 @@ void renderer_line3(Renderer *r, Vec3 a, Vec3 b, float radius, uint32_t color) {
 
 void renderer_rect(Renderer *r, int x, int y, int w, int h, uint32_t color) {
     if (!r || !r->pixels || w<=0 || h<=0) return;
+    renderer_flush(r);
     int x0=x<0?0:x, y0=y<0?0:y, x1=x+w, y1=y+h;
     if(x1>r->width)x1=r->width;
     if(y1>r->height)y1=r->height;
-    for(int yy=y0;yy<y1;yy++) {
-        uint32_t *row=r->pixels+(size_t)yy*r->width;
-        for(int xx=x0;xx<x1;xx++) row[xx]=color;
+    for(int yy=y0*r->ss;yy<y1*r->ss;yy++) {
+        uint32_t *row=r->pixels+(size_t)yy*r->pw;
+        for(int xx=x0*r->ss;xx<x1*r->ss;xx++) row[xx]=color;
     }
 }
 
 void renderer_line2(Renderer *r, int x0, int y0, int x1, int y1, uint32_t color) {
     int dx=abs(x1-x0), sx=x0<x1?1:-1, dy=-abs(y1-y0), sy=y0<y1?1:-1, err=dx+dy;
     for(;;) {
-        if(x0>=0&&x0<r->width&&y0>=0&&y0<r->height) r->pixels[(size_t)y0*r->width+x0]=color;
+        renderer_rect(r,x0,y0,1,1,color);
         if(x0==x1&&y0==y1)break;
         int e2=2*err; if(e2>=dy){err+=dy;x0+=sx;} if(e2<=dx){err+=dx;y0+=sy;}
     }
@@ -279,8 +338,8 @@ void renderer_circle(Renderer *r, int cx, int cy, int radius, uint32_t color) {
 bool renderer_write_ppm(const Renderer *r, const char *path) {
     if(!r||!r->pixels||!path)return false;
     FILE *f=fopen(path,"wb"); if(!f)return false;
-    fprintf(f,"P6\n%d %d\n255\n",r->width,r->height);
-    for(size_t i=0,n=(size_t)r->width*r->height;i<n;i++) {
+    fprintf(f,"P6\n%d %d\n255\n",r->pw,r->ph);
+    for(size_t i=0,n=(size_t)r->pw*r->ph;i<n;i++) {
         unsigned char rgb[3]={(unsigned char)GET_R(r->pixels[i]),(unsigned char)GET_G(r->pixels[i]),(unsigned char)GET_B(r->pixels[i])};
         if(fwrite(rgb,1,3,f)!=3){fclose(f);return false;}
     }

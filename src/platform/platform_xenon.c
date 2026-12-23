@@ -16,6 +16,7 @@
 #include <xenon_soc/xenon_power.h>
 #include <xenon_smc/xenon_smc.h>
 #include <stdio.h>
+#include "platform_threads.h"
 
 struct xenon_display_info {
     uint32_t unknown1[4];
@@ -30,6 +31,7 @@ typedef struct {
     int width, height, padded_width, padded_height;
     struct controller_data_s previous;
     bool have_previous;
+    bool stick_up, stick_down;
 } XenonState;
 
 static int tiled_index(int cw,int x,int y) {
@@ -46,6 +48,28 @@ static float stick_axis(int16_t value) {
     return sg_clampf(v,-1.0f,1.0f);
 }
 
+static bool pad_seen;
+/* junta os quatro controles, qualquer um serve */
+static void read_pads(struct controller_data_s *out) {
+    for(int i=0;i<4;i++) {
+        struct controller_data_s c;
+        memset(&c,0,sizeof(c));
+        if(get_controller_data(&c,i))pad_seen=true;
+        if(abs(c.s1_x)>abs(out->s1_x))out->s1_x=c.s1_x;
+        if(abs(c.s1_y)>abs(out->s1_y))out->s1_y=c.s1_y;
+        if(abs(c.s2_x)>abs(out->s2_x))out->s2_x=c.s2_x;
+        if(abs(c.s2_y)>abs(out->s2_y))out->s2_y=c.s2_y;
+        if(c.lt>out->lt)out->lt=c.lt;
+        if(c.rt>out->rt)out->rt=c.rt;
+        out->a|=c.a; out->b|=c.b; out->x|=c.x; out->y|=c.y;
+        out->start|=c.start; out->back|=c.back; out->logo|=c.logo;
+        out->lb|=c.lb; out->rb|=c.rb;
+        out->up|=c.up; out->down|=c.down; out->left|=c.left; out->right|=c.right;
+    }
+}
+bool platform_has_pad(void) { return pad_seen; }
+void platform_idle(void) { usb_do_poll(); }
+
 bool platform_init(Platform *p,int width,int height) {
     if(!p)return false;
     memset(p,0,sizeof(*p));
@@ -54,6 +78,7 @@ bool platform_init(Platform *p,int width,int height) {
     console_init();
     usb_init();
     usb_do_poll();
+    threads_start();
 
     struct xenon_display_info *di=(struct xenon_display_info*)0xec806100ULL;
     if(!di || !di->base || !di->width || !di->height) {
@@ -78,9 +103,8 @@ void platform_poll(Platform *p,InputState *in) {
     memset(in,0,sizeof(*in));
     struct controller_data_s c;
     memset(&c,0,sizeof(c));
-    usb_do_poll();
-    /* o estado atual e copiado mesmo sem pacote novo */
-    get_controller_data(&c,0);
+    for(int i=0;i<4;i++)usb_do_poll();
+    read_pads(&c);
     {
         struct controller_data_s old=s->previous;
         /* Analog sticks: left moves/steers, right controls camera. */
@@ -105,25 +129,40 @@ void platform_poll(Platform *p,InputState *in) {
         in->pressed[KEY_RIGHT]=c.right && (!s->have_previous || !old.right);
         in->down[KEY_SHIFT]=in->pad_rt;
         in->pressed[KEY_ESCAPE]=in->pad_start;
+        /* o analogico tambem navega nos menus */
+        bool su=in->move_y>0.6f, sd=in->move_y<-0.6f;
+        if(su&&!s->stick_up)in->pressed[KEY_UP]=true;
+        if(sd&&!s->stick_down)in->pressed[KEY_DOWN]=true;
+        s->stick_up=su;s->stick_down=sd;
         s->previous=c;s->have_previous=true;
+    }
+}
+
+static struct { XenonState *s; const uint32_t *px; int w, h; int xmap[1920]; } blit;
+
+static void blit_job(int k) {
+    XenonState *s=blit.s;
+    uint32_t *fb=s->framebuffer;
+    int width=s->width<1920?s->width:1920;
+    /* blocos de 32 linhas: um thread nunca divide um tile com outro */
+    for(int y=0;y<s->height;y++) {
+        if((y>>5)%RENDER_STRIPES!=k)continue;
+        const uint32_t *src=blit.px+(size_t)((long long)y*blit.h/s->height)*(size_t)blit.w;
+        for(int x=0;x<width;x++) {
+            uint32_t c=src[blit.xmap[x]];
+            /* mesma ordem de canais do console_pset do libXenon */
+            fb[tiled_index(s->padded_width,x,y)]=(c<<24)|((c&0xff00u)<<8)|((c>>8)&0xff00u);
+        }
     }
 }
 
 void platform_present(Platform *p,const uint32_t *pixels,int width,int height) {
     if(!p||!p->initialized||!pixels||width<=0||height<=0)return;
     XenonState *s=(XenonState*)p->opaque;
-    uint32_t *fb=s->framebuffer;
-    for(int y=0;y<s->height;y++) {
-        int sy=(int)((long long)y*height/s->height);
-        for(int x=0;x<s->width;x++) {
-            int sx=(int)((long long)x*width/s->width);
-            uint32_t c=pixels[(size_t)sy*(size_t)width+(size_t)sx];
-            uint32_t r=(c>>16)&255u,g=(c>>8)&255u,b=c&255u;
-            /* Xenos console framebuffer word order, same packing as libXenon console_pset. */
-            fb[tiled_index(s->padded_width,x,y)]=(b<<24)|(g<<16)|(r<<8);
-        }
-    }
-    memdcbst(fb,(size_t)s->padded_width*(size_t)s->padded_height*4u);
+    blit.s=s;blit.px=pixels;blit.w=width;blit.h=height;
+    for(int x=0;x<s->width && x<1920;x++)blit.xmap[x]=(int)((long long)x*width/s->width);
+    renderer_parallel(blit_job);
+    memdcbst(s->framebuffer,(size_t)s->padded_width*(size_t)s->padded_height*4u);
 }
 
 double platform_time(void) {
