@@ -1,0 +1,39 @@
+# Native Xbox 360 homebrew build (libXenon / devkitXenon).
+# Usage: make -f Makefile.xenon
+# Requires DEVKITXENON and xenon-gcc/xenon-objcopy in PATH.
+
+APP := sete_fragmentos
+BUILD_DIR := build/xenon
+CROSS_COMPILE ?= xenon-
+CC := $(CROSS_COMPILE)gcc
+OBJCOPY := $(CROSS_COMPILE)objcopy
+include $(DEVKITXENON)/rules
+
+CFLAGS = -O3 -std=gnu99 -Wall -Wextra $(MACHDEP) -DSETE_XENON -fno-strict-aliasing -ffunction-sections -fdata-sections -Isrc -I$(DEVKITXENON)/usr/include
+LDFLAGS = -L$(DEVKITXENON)/xenon/lib/32 -L$(DEVKITXENON)/usr/lib -T $(DEVKITXENON)/app.lds -Wl,--gc-sections -Wl,-Map,$(BUILD_DIR)/$(APP).map
+LDLIBS := -lxenon -lm
+SRC := src/main.c src/engine/renderer.c src/engine/font.c src/engine/world.c src/engine/game.c src/platform/platform_xenon.c
+OBJ := $(patsubst src/%.c,$(BUILD_DIR)/%.o,$(SRC))
+
+.PHONY: all clean check-env
+.DEFAULT_GOAL := all
+all: check-env $(BUILD_DIR)/$(APP).elf32
+
+check-env:
+	@test -n "$(DEVKITXENON)" || (echo "Defina DEVKITXENON para o prefixo libXenon"; exit 1)
+	@command -v $(CC) >/dev/null 2>&1 || (echo "Nao encontrei $(CC) no PATH"; exit 1)
+	@command -v $(OBJCOPY) >/dev/null 2>&1 || (echo "Nao encontrei $(OBJCOPY) no PATH"; exit 1)
+
+$(BUILD_DIR)/%.o: src/%.c
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) -c $< -o $@
+
+$(BUILD_DIR)/$(APP).elf: $(OBJ)
+	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $(OBJ) $(LDLIBS)
+
+$(BUILD_DIR)/$(APP).elf32: $(BUILD_DIR)/$(APP).elf
+	$(OBJCOPY) -O elf32-powerpc --adjust-vma 0x80000000 $< $@
+	@echo "Built $@ - load via XeLL Reloaded on a compatible homebrew console."
+
+clean:
+	rm -rf $(BUILD_DIR)

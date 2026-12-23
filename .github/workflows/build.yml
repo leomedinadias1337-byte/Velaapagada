@@ -1,0 +1,25 @@
+name: compilar-sete-fragmentos
+on:
+  push:
+    branches: [sete-fragmentos]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker run --rm -v "$PWD:/app" -w /app free60/libxenon:latest bash -lc 'make -f Makefile.xenon'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SeteFragmentos
+          path: build/xenon/sete_fragmentos.elf32
+          if-no-files-found: error
+      - name: Guardar xenon.elf no ramo binario-sete
+        run: |
+          mkdir /tmp/bin && cp build/xenon/sete_fragmentos.elf32 /tmp/bin/xenon.elf && cd /tmp/bin
+          git init -q -b binario-sete
+          git add xenon.elf
+          git -c user.name=github-actions -c user.email=github-actions@users.noreply.github.com commit -qm "xenon.elf de $GITHUB_SHA"
+          git push -f "https://x-access-token:${{ github.token }}@github.com/$GITHUB_REPOSITORY" binario-sete
