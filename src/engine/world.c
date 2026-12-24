@@ -115,48 +115,49 @@ static void render_terrain(Renderer *r) {
     }
 }
 
+static const RoadSeg roads[] = {
+    {0,8,8,1,3.8f},{8,1,22,-10,3.6f},{22,-10,34,-18,3.5f},{0,8,-12,1,3.8f},
+    {-12,1,-31,-15,3.5f},{-31,-15,-44,-27,3.4f},{0,8,20,18,3.8f},{20,18,48,39,3.7f},
+    {48,39,70,54,3.5f},{0,8,-28,20,3.7f},{-28,20,-56,31,3.6f},{-56,31,-78,41,3.5f},
+    {0,8,17,40,3.6f},{17,40,37,77,3.5f},{37,77,49,111,3.6f},{0,8,-7,-31,3.6f},
+    {-7,-31,-8,-88,3.5f},{0,8,37,-5,3.6f},{37,-5,72,-15,3.5f},{72,-15,101,-25,3.4f},
+    {0,8,0,40,4.0f},{0,40,-3,91,3.5f},{-3,91,0,158,4.2f},{0,8,0,5.6f,4.0f},
+};
+
+const RoadSeg *world_roads(int *count) {
+    if(count) *count=(int)(sizeof(roads)/sizeof(roads[0]));
+    return roads;
+}
+
+/* Ponto da estrada: fica 0,45 m acima do terreno para nunca ser coberta por ele. */
+static Vec3 road_pt(float x,float z) {
+    return sg_v3(x,world_height(x,z)+0.45f,z);
+}
+
 static void render_road_segment(Renderer *r,float ax,float az,float bx,float bz,float width) {
     float dx=bx-ax,dz=bz-az;
     float len=sqrtf(dx*dx+dz*dz); if(len<0.1f)return;
     float px=-dz/len*width*0.5f,pz=dx/len*width*0.5f;
-    Vec3 a=sg_v3(ax+px,world_height(ax+px,az+pz)+0.10f,az+pz);
-    Vec3 b=sg_v3(ax-px,world_height(ax-px,az-pz)+0.10f,az-pz);
-    Vec3 c=sg_v3(bx-px,world_height(bx-px,bz-pz)+0.10f,bz-pz);
-    Vec3 d=sg_v3(bx+px,world_height(bx+px,bz+pz)+0.10f,bz+pz);
-    quad(r,a,b,c,d,C(82,73,57));
-    /* A broken, darker center line adds readable trail wear. */
-    Vec3 m0=sg_v3(sg_lerp(ax,bx,0.42f),world_height(sg_lerp(ax,bx,0.42f),sg_lerp(az,bz,0.42f))+0.12f,sg_lerp(az,bz,0.42f));
-    Vec3 m1=sg_v3(sg_lerp(ax,bx,0.58f),world_height(sg_lerp(ax,bx,0.58f),sg_lerp(az,bz,0.58f))+0.12f,sg_lerp(az,bz,0.58f));
-    beam(r,m0,m1,0.055f,C(35,33,29));
+    /* pedacos de 2 m: o terreno e interpolado entre vertices, e isso esconderia uma faixa longa */
+    int n=(int)(len/2.0f)+1;
+    for(int i=0;i<n;i++) {
+        float t0=(float)i/(float)n, t1=(float)(i+1)/(float)n;
+        float x0=sg_lerp(ax,bx,t0), z0=sg_lerp(az,bz,t0);
+        float x1=sg_lerp(ax,bx,t1), z1=sg_lerp(az,bz,t1);
+        quad(r,road_pt(x0+px,z0+pz),road_pt(x0-px,z0-pz),road_pt(x1-px,z1-pz),road_pt(x1+px,z1+pz),C(82,73,57));
+        /* linha central tracejada */
+        if(i%3==1) {
+            Vec3 m0=sg_v3(x0,world_height(x0,z0)+0.52f,z0);
+            Vec3 m1=sg_v3(x1,world_height(x1,z1)+0.52f,z1);
+            beam(r,m0,m1,0.06f,C(35,33,29));
+        }
+    }
 }
 
 static void render_trails(Renderer *r) {
-    /* Branching trails, intentionally curved and asymmetrical. */
-    render_road_segment(r,0,8,8,1,3.8f);
-    render_road_segment(r,8,1,22,-10,3.6f);
-    render_road_segment(r,22,-10,34,-18,3.5f);
-    render_road_segment(r,0,8,-12,1,3.8f);
-    render_road_segment(r,-12,1,-31,-15,3.5f);
-    render_road_segment(r,-31,-15,-44,-27,3.4f);
-    render_road_segment(r,0,8,20,18,3.8f);
-    render_road_segment(r,20,18,48,39,3.7f);
-    render_road_segment(r,48,39,70,54,3.5f);
-    render_road_segment(r,0,8,-28,20,3.7f);
-    render_road_segment(r,-28,20,-56,31,3.6f);
-    render_road_segment(r,-56,31,-78,41,3.5f);
-    render_road_segment(r,0,8,17,40,3.6f);
-    render_road_segment(r,17,40,37,77,3.5f);
-    render_road_segment(r,37,77,49,111,3.6f);
-    render_road_segment(r,0,8,-7,-31,3.6f);
-    render_road_segment(r,-7,-31,-8,-88,3.5f);
-    render_road_segment(r,0,8,37,-5,3.6f);
-    render_road_segment(r,37,-5,72,-15,3.5f);
-    render_road_segment(r,72,-15,101,-25,3.4f);
-    render_road_segment(r,0,8,0,40,4.0f);
-    /* a estrada termina na varanda da cabana */
-    render_road_segment(r,0,8,0,5.6f,4.0f);
-    render_road_segment(r,0,40,-3,91,3.5f);
-    render_road_segment(r,-3,91,0,158,4.2f);
+    int n;
+    const RoadSeg *rs=world_roads(&n);
+    for(int i=0;i<n;i++) render_road_segment(r,rs[i].ax,rs[i].az,rs[i].bx,rs[i].bz,rs[i].w);
 }
 
 static void render_creek(Renderer *r) {

@@ -36,8 +36,9 @@ void game_start(Game *g) {
     if(!g)return;
     memset(g,0,sizeof(*g));
     g->scene=SCENE_DRIVING;
-    g->car_x=0.0f; g->car_z=26.0f; g->car_yaw=PI_F;
-    g->player_x=0.0f; g->player_z=26.0f; g->player_yaw=PI_F;
+    /* o carro comeca longe, na estrada do alto da serra, e desce ate a cabana */
+    g->car_x=-1.6f; g->car_z=122.0f; g->car_yaw=PI_F;
+    g->player_x=-1.6f; g->player_z=122.0f; g->player_yaw=PI_F;
     g->stamina=100.0f;
     g->flashlight_charge=100.0f;
     g->flashlight_on=true;
@@ -152,7 +153,7 @@ static void update_drive(Game *g,const InputState *in,float dt) {
         g->car_speed=0;
         set_message(g,"O MOTOR MORREU. APERTE A PARA SAIR",8.0f);
     }
-    if(g->scene_time>24.0f) {
+    if(g->scene_time>70.0f) {
         g->scene=SCENE_CRASHED;
         g->scene_time=0;
         g->car_speed=0;
@@ -388,6 +389,36 @@ static void render_slender(Renderer *r,const Game *g) {
     renderer_line3(r,sg_v3(x+0.16f,y+1.30f,z),sg_v3(x+0.21f,y+0.08f,z+0.08f),0.12f,limb);
 }
 
+/* Minimapa no canto inferior esquerdo: estrada, cabana e o carro, centrado em voce. */
+static void render_minimap(Renderer *r,const Game *g) {
+    const int mx0=6, my0=110, mw=92, mh=64;
+    const float k=0.24f;               /* pixels por metro */
+    const float cx=g->player_x, cz=g->player_z;
+    renderer_rect(r,mx0-1,my0-1,mw+2,mh+2,C(92,98,86));
+    renderer_rect(r,mx0,my0,mw,mh,C(13,19,19));
+    int n; const RoadSeg *rs=world_roads(&n);
+    for(int i=0;i<n;i++) {
+        float ax=mx0+mw*0.5f+(rs[i].ax-cx)*k, ay=my0+mh*0.5f-(rs[i].az-cz)*k;
+        float bx=mx0+mw*0.5f+(rs[i].bx-cx)*k, by=my0+mh*0.5f-(rs[i].bz-cz)*k;
+        float steps=fabsf(bx-ax)+fabsf(by-ay); if(steps<1.0f) steps=1.0f;
+        for(int s=0;s<=(int)steps;s++) {
+            float t=(float)s/steps;
+            int px=(int)(ax+(bx-ax)*t), py=(int)(ay+(by-ay)*t);
+            if(px>=mx0 && px<mx0+mw && py>=my0 && py<my0+mh)
+                renderer_rect(r,px,py,2,2,C(132,116,84));
+        }
+    }
+    /* cabana */
+    int hx=mx0+(int)(mw*0.5f-cx*k), hy=my0+(int)(mh*0.5f+cz*k);
+    if(hx>=mx0 && hx<mx0+mw-2 && hy>=my0 && hy<my0+mh-2)
+        renderer_rect(r,hx-1,hy-1,4,4,C(196,118,70));
+    /* voce / carro, com a direcao que aponta */
+    int ox=mx0+mw/2, oy=my0+mh/2;
+    float dirx=sinf(g->player_yaw), diry=-cosf(g->player_yaw);
+    for(int s=2;s<=7;s++) renderer_rect(r,ox+(int)(dirx*s),oy+(int)(diry*s),1,1,C(242,228,180));
+    renderer_rect(r,ox-2,oy-2,5,5,C(242,228,180));
+}
+
 static void render_map(Renderer *r,const Game *g) {
     renderer_rect(r,0,0,r->width,r->height,C(8,12,13));
     renderer_rect(r,14,12,r->width-28,r->height-24,C(25,31,29));
@@ -403,6 +434,19 @@ static void render_map(Renderer *r,const Game *g) {
         renderer_line2(r,x0+ox,y0+oy,x0+ox+35,y0+oy-7,C(54,65,48));
         renderer_line2(r,x0+ox+35,y0+oy-7,x0+ox+62,y0+oy+9,C(54,65,48));
     }
+    /* Estrada e cabana no mapa completo, na mesma escala dos fragmentos. */
+    int nr; const RoadSeg *rs=world_roads(&nr);
+    for(int i=0;i<nr;i++) {
+        int ax=x0+(int)((rs[i].ax+140.0f)/280.0f*w), ay=y0+(int)((180.0f-rs[i].az)/325.0f*h);
+        int bx=x0+(int)((rs[i].bx+140.0f)/280.0f*w), by=y0+(int)((180.0f-rs[i].bz)/325.0f*h);
+        renderer_line2(r,ax,ay,bx,by,C(132,116,84));
+        renderer_line2(r,ax+1,ay,bx+1,by,C(132,116,84));
+    }
+    int hx=x0+(int)((0.0f+140.0f)/280.0f*w), hy=y0+(int)((180.0f-0.0f)/325.0f*h);
+    renderer_rect(r,hx-2,hy-2,5,5,C(196,118,70));
+    renderer_text(r,hx+5,hy-2,"CABANA",C(196,118,70),1);
+    int cxp=x0+(int)((g->car_x+140.0f)/280.0f*w), cyp=y0+(int)((180.0f-g->car_z)/325.0f*h);
+    renderer_rect(r,cxp-1,cyp-1,3,3,C(170,190,200));
     const FragmentSite *sites=world_fragment_sites();
     /* The route is a jigsaw: each map fragment reveals one connecting segment. */
     static const int path_site[FRAGMENT_COUNT]={0,1,3,5,2,4,6};
@@ -480,7 +524,8 @@ static void render_hud(Renderer *r,const Game *g) {
     if(g->scene==SCENE_DRIVING) {
         renderer_rect(r,6,6,176,22,C(8,11,12));
         renderer_text(r,12,13,"DIRIJA ATE A CABANA",C(210,205,178),1);
-        renderer_text(r,8,r->height-42,"ANALOGICO OU RT: ACELERAR   LT: FREAR",C(184,189,171),1);
+        renderer_text(r,100,r->height-42,"ANALOGICO OU RT: ACELERAR",C(184,189,171),1);
+        renderer_text(r,100,r->height-30,"LT: FREAR",C(184,189,171),1);
         return;
     }
     if(g->scene==SCENE_CRASHED) {
@@ -554,6 +599,7 @@ void game_render(Renderer *r,const Game *g) {
     if(g->scene==SCENE_EXPLORING && g->flicker_timer>0.0f && fmodf(g->elapsed*8.0f,1.0f)<0.17f)
         renderer_rect(r,0,0,r->width,r->height,C(4,5,6));
 
+    if(g->scene==SCENE_EXPLORING||g->scene==SCENE_DRIVING||g->scene==SCENE_CRASHED) render_minimap(r,g);
     if(g->scene==SCENE_MENU) {
         render_menu(r,g);
     } else if(g->scene==SCENE_MAP) {

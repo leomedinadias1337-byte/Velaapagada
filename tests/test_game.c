@@ -34,7 +34,7 @@ int main(void) {
     game_start(&g);
     InputState drive;
     memset(&drive,0,sizeof(drive)); drive.down[KEY_W]=true;
-    for(int i=0;i<400 && g.scene==SCENE_DRIVING;i++)game_update(&g,&drive,0.016f);
+    for(int i=0;i<4000 && g.scene==SCENE_DRIVING;i++)game_update(&g,&drive,0.016f);
     CHECK(g.scene==SCENE_CRASHED);
     CHECK(g.car_z<12.0f);
 

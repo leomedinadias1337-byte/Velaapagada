@@ -8,6 +8,10 @@
 #define GAME_H 200
 #define MAX_TREES 760
 #define FRAGMENT_COUNT 7
+/* Trecho da estrada, em coordenadas do mundo. */
+typedef struct { float ax, az, bx, bz, w; } RoadSeg;
+const RoadSeg *world_roads(int *count);
+
 #ifndef RENDER_SS
 #ifdef SETE_XENON
 #define RENDER_SS 2   /* 640x400 internos; a interface continua em 320x200 */
