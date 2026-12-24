@@ -534,7 +534,10 @@ void game_render(Renderer *r,const Game *g) {
     float yaw=g->player_yaw;
     bool flash=g->flashlight_on;
     if(g->scene==SCENE_DRIVING||g->scene==SCENE_CRASHED) {
-        cam=sg_v3(g->car_x,world_height(g->car_x,g->car_z)+1.35f,g->car_z+0.1f);
+        /* camera de perseguicao: atras e acima do carro, olhando para a frente */
+        float fx=sinf(g->car_yaw), fz=cosf(g->car_yaw);
+        float cx=g->car_x-fx*7.0f, cz=g->car_z-fz*7.0f;
+        cam=sg_v3(cx,world_height(cx,cz)+3.0f,cz);
         yaw=g->car_yaw;
         flash=(g->scene==SCENE_DRIVING);
     } else {

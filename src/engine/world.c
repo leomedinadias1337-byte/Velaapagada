@@ -123,7 +123,7 @@ static void render_road_segment(Renderer *r,float ax,float az,float bx,float bz,
     Vec3 b=sg_v3(ax-px,world_height(ax-px,az-pz)+0.10f,az-pz);
     Vec3 c=sg_v3(bx-px,world_height(bx-px,bz-pz)+0.10f,bz-pz);
     Vec3 d=sg_v3(bx+px,world_height(bx+px,bz+pz)+0.10f,bz+pz);
-    quad(r,a,b,c,d,C(53,48,39));
+    quad(r,a,b,c,d,C(82,73,57));
     /* A broken, darker center line adds readable trail wear. */
     Vec3 m0=sg_v3(sg_lerp(ax,bx,0.42f),world_height(sg_lerp(ax,bx,0.42f),sg_lerp(az,bz,0.42f))+0.12f,sg_lerp(az,bz,0.42f));
     Vec3 m1=sg_v3(sg_lerp(ax,bx,0.58f),world_height(sg_lerp(ax,bx,0.58f),sg_lerp(az,bz,0.58f))+0.12f,sg_lerp(az,bz,0.58f));
@@ -153,6 +153,8 @@ static void render_trails(Renderer *r) {
     render_road_segment(r,37,-5,72,-15,3.5f);
     render_road_segment(r,72,-15,101,-25,3.4f);
     render_road_segment(r,0,8,0,40,4.0f);
+    /* a estrada termina na varanda da cabana */
+    render_road_segment(r,0,8,0,5.6f,4.0f);
     render_road_segment(r,0,40,-3,91,3.5f);
     render_road_segment(r,-3,91,0,158,4.2f);
 }
@@ -219,7 +221,7 @@ static void render_cabin(Renderer *r,const Game *g) {
     renderer_box(r,sg_v3(-3.8f,y+0.48f,1.5f),sg_v3(2.0f,0.9f,1.2f),C(65,50,39));
     renderer_box(r,sg_v3(-3.8f,y+0.98f,1.5f),sg_v3(2.1f,0.12f,1.3f),C(91,67,47));
     /* Living-room rug, coffee table, radio and wall fireplace. */
-    renderer_box(r,sg_v3(-0.5f,y+0.27f,1.1f),sg_v3(4.7f,0.06f,3.1f),C(55,48,38));
+    renderer_box(r,sg_v3(-0.5f,y+0.285f,1.1f),sg_v3(4.7f,0.06f,3.1f),C(55,48,38));
     renderer_box(r,sg_v3(-0.5f,y+0.54f,1.1f),sg_v3(1.9f,0.48f,1.0f),C(79,57,40));
     renderer_box(r,sg_v3(-0.5f,y+0.80f,1.1f),sg_v3(2.0f,0.08f,1.1f),C(104,75,48));
     renderer_box(r,sg_v3(-5.4f,y+1.05f,-4.35f),sg_v3(2.1f,2.0f,0.45f),C(40,31,28));
@@ -253,13 +255,14 @@ static void render_cabin(Renderer *r,const Game *g) {
     renderer_box(r,sg_v3(4.0f,y+1.95f,5.04f),sg_v3(1.55f,1.0f,0.07f),C(24,38,42));
     renderer_box(r,sg_v3(-4.0f,y+1.95f,5.12f),sg_v3(0.06f,1.0f,0.04f),trim);
     renderer_box(r,sg_v3(4.0f,y+1.95f,5.12f),sg_v3(0.06f,1.0f,0.04f),trim);
-    if(!(fabsf(g->player_x)<6.3f && fabsf(g->player_z)<4.5f)) {
-        /* Pitched roof panels create a readable cabin silhouette. */
-        Vec3 ridge=sg_v3(0,y+4.35f,0);
-        Vec3 l0=sg_v3(-7.8f,y+2.95f,-5.8f),l1=sg_v3(-7.8f,y+2.95f,5.8f);
-        Vec3 r0=sg_v3(7.8f,y+2.95f,-5.8f),r1=sg_v3(7.8f,y+2.95f,5.8f);
-        renderer_triangle(r,l0,ridge,l1,roof);
-        renderer_triangle(r,r0,r1,ridge,roof);
+    /* Telhado fechado: duas aguas sobre o topo das paredes, com empenas nas pontas. */
+    {
+        const float eave=3.05f, ridge_y=4.45f, zf=5.3f, zb=-5.3f, xe=7.3f;
+        Vec3 rb=sg_v3(0,y+ridge_y,zb), rf=sg_v3(0,y+ridge_y,zf);
+        quad(r,sg_v3(-xe,y+eave,zb),rb,rf,sg_v3(-xe,y+eave,zf),roof);
+        quad(r,sg_v3(xe,y+eave,zb),sg_v3(xe,y+eave,zf),rf,rb,roof);
+        renderer_triangle(r,sg_v3(-xe,y+eave,zf),sg_v3(xe,y+eave,zf),rf,dark);
+        renderer_triangle(r,sg_v3(-xe,y+eave,zb),rb,sg_v3(xe,y+eave,zb),dark);
     }
     /* Porch steps and railing. */
     renderer_box(r,sg_v3(0,y+0.22f,6.05f),sg_v3(4.0f,0.35f,1.9f),C(68,48,34));
@@ -362,21 +365,33 @@ static void render_fragment(Renderer *r,const Game *g,int i) {
     renderer_line3(r,sg_v3(s->x-0.2f,y+1.08f,s->z-0.12f),sg_v3(s->x+0.19f,y+1.08f,s->z+0.12f),0.015f,C(86,77,61));
 }
 
-static void render_crash_car(Renderer *r,const Game *g) {
-    float x=g->car_x,z=g->car_z,y=world_height(x,z);
-    if(g->scene==SCENE_DRIVING) {
-        /* First-person hood and windshield hints. */
-        renderer_rect(r,0,r->height-28,r->width,28,C(24,26,25));
-        renderer_line2(r,r->width/2-62,r->height-29,r->width/2-20,r->height-12,C(58,54,47));
-        renderer_line2(r,r->width/2+62,r->height-29,r->width/2+20,r->height-12,C(58,54,47));
+/* Caixa orientada pelo yaw do carro: lx/lz sao deslocamentos locais (lz = frente). */
+static void car_box(Renderer *r,float x,float y,float z,float lx,float ly,float lz,
+                    float sx,float sy,float sz,float yaw,uint32_t col) {
+    float c=cosf(yaw), s=sinf(yaw);
+    Vec3 p[8];
+    for(int i=0;i<8;i++) {
+        float dx=((i&1)?0.5f:-0.5f)*sx, dy=((i&2)?0.5f:-0.5f)*sy, dz=((i&4)?0.5f:-0.5f)*sz;
+        float ux=lx+dx, uz=lz+dz;
+        p[i]=sg_v3(x+ux*c+uz*s, y+ly+dy, z-ux*s+uz*c);
     }
-    renderer_box(r,sg_v3(x,y+0.72f,z),sg_v3(4.1f,1.0f,6.2f),C(53,58,57));
-    renderer_box(r,sg_v3(x,y+1.42f,z-0.25f),sg_v3(3.15f,0.95f,2.8f),C(27,41,45));
-    renderer_box(r,sg_v3(x,y+1.18f,z+1.85f),sg_v3(4.2f,0.35f,1.1f),C(72,73,67));
-    renderer_box(r,sg_v3(x-2.0f,y+0.45f,z-1.9f),sg_v3(0.45f,0.8f,0.7f),C(17,17,17));
-    renderer_box(r,sg_v3(x+2.0f,y+0.45f,z-1.9f),sg_v3(0.45f,0.8f,0.7f),C(17,17,17));
-    renderer_box(r,sg_v3(x-2.0f,y+0.45f,z+1.9f),sg_v3(0.45f,0.8f,0.7f),C(17,17,17));
-    renderer_box(r,sg_v3(x+2.0f,y+0.45f,z+1.9f),sg_v3(0.45f,0.8f,0.7f),C(17,17,17));
+    quad(r,p[0],p[1],p[3],p[2],col);
+    quad(r,p[4],p[5],p[7],p[6],col);
+    quad(r,p[0],p[2],p[6],p[4],col);
+    quad(r,p[1],p[3],p[7],p[5],col);
+    quad(r,p[0],p[1],p[5],p[4],col);
+    quad(r,p[2],p[3],p[7],p[6],col);
+}
+
+static void render_crash_car(Renderer *r,const Game *g) {
+    float x=g->car_x,z=g->car_z,y=world_height(x,z),yaw=g->car_yaw;
+    car_box(r,x,y,z,0,0.72f,0,4.1f,1.0f,6.2f,yaw,C(53,58,57));
+    car_box(r,x,y,z,0,1.42f,-0.25f,3.15f,0.95f,2.8f,yaw,C(27,41,45));
+    car_box(r,x,y,z,0,1.18f,1.85f,4.2f,0.35f,1.1f,yaw,C(72,73,67));
+    car_box(r,x,y,z,-2.0f,0.45f,-1.9f,0.45f,0.8f,0.7f,yaw,C(17,17,17));
+    car_box(r,x,y,z,2.0f,0.45f,-1.9f,0.45f,0.8f,0.7f,yaw,C(17,17,17));
+    car_box(r,x,y,z,-2.0f,0.45f,1.9f,0.45f,0.8f,0.7f,yaw,C(17,17,17));
+    car_box(r,x,y,z,2.0f,0.45f,1.9f,0.45f,0.8f,0.7f,yaw,C(17,17,17));
 }
 
 static void render_exit(Renderer *r) {
